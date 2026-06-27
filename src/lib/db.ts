@@ -60,6 +60,7 @@ export type SubmissionListPage = {
 
 let sqlClient: SqlClient | null = null;
 let tableReady = false;
+let tableReadyPromise: Promise<void> | null = null;
 
 function getDatabaseUrl() {
   return process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
@@ -168,11 +169,29 @@ function mapSubmissionDetail(row: SubmissionRow): SubmissionDetail {
   };
 }
 
-export async function ensureSubmissionsTable() {
-  if (tableReady) {
-    return;
-  }
+function isIndexRaceError(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "23505" || error.code === "42P07")
+  );
+}
 
+async function createSubmissionsIndexes(sql: SqlClient) {
+  try {
+    await sql`
+      CREATE INDEX IF NOT EXISTS submissions_created_at_idx
+      ON submissions (created_at DESC)
+    `;
+  } catch (error) {
+    if (!isIndexRaceError(error)) {
+      throw error;
+    }
+  }
+}
+
+async function runSubmissionsTableMigration() {
   const sql = getSql();
 
   await sql`
@@ -224,12 +243,23 @@ export async function ensureSubmissionsTable() {
     SET graded_at = created_at
     WHERE status = 'graded' AND graded_at IS NULL
   `;
-  await sql`
-    CREATE INDEX IF NOT EXISTS submissions_created_at_idx
-    ON submissions (created_at DESC)
-  `;
+  await createSubmissionsIndexes(sql);
+}
 
-  tableReady = true;
+export async function ensureSubmissionsTable() {
+  if (tableReady) {
+    return;
+  }
+
+  tableReadyPromise ??= runSubmissionsTableMigration()
+    .then(() => {
+      tableReady = true;
+    })
+    .finally(() => {
+      tableReadyPromise = null;
+    });
+
+  await tableReadyPromise;
 }
 
 export async function insertPendingSubmission(record: PendingSubmissionRecord) {

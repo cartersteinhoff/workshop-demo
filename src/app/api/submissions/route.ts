@@ -8,6 +8,7 @@ import {
   maxAssignmentFileSizeBytes,
 } from "@/lib/assignment";
 import { insertPendingSubmission } from "@/lib/db";
+import { sendSubmissionNotification } from "@/lib/email";
 import {
   gradeSavedSubmission,
   revalidateSubmissionViews,
@@ -162,12 +163,27 @@ export async function POST(request: Request) {
     }
 
     revalidateSubmissionViews();
+    const detailUrl = `/submissions/${submissionId}`;
+    const submissionUrl = new URL(detailUrl, request.url).toString();
+
     after(async () => {
-      await gradeSavedSubmission({
-        submissionId,
-        studentName,
-        htmlSource,
-      });
+      const [emailResult] = await Promise.allSettled([
+        sendSubmissionNotification({
+          submissionId,
+          studentName,
+          fileName: assignment.name,
+          submissionUrl,
+        }),
+        gradeSavedSubmission({
+          submissionId,
+          studentName,
+          htmlSource,
+        }),
+      ]);
+
+      if (emailResult.status === "rejected") {
+        console.error(emailResult.reason);
+      }
     });
 
     return NextResponse.json({
@@ -177,7 +193,7 @@ export async function POST(request: Request) {
         studentName,
         assignmentTitle,
         fileName: assignment.name,
-        detailUrl: `/submissions/${submissionId}`,
+        detailUrl,
       },
     });
   } catch (error) {
