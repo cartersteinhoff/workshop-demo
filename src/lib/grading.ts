@@ -139,7 +139,7 @@ export async function gradeHtmlAssignment({
     .map((requirement) => `- ${requirement}`)
     .join("\n");
   const response = await getOpenAI().responses.parse({
-    model: process.env.OPENAI_GRADING_MODEL ?? "gpt-5.5",
+    model: process.env.OPENAI_GRADING_MODEL ?? "gpt-5.4-mini",
     input: [
       {
         role: "system",

@@ -157,7 +157,7 @@ export async function POST(request: Request) {
         blobPathname: blob.pathname,
         blobContentType: blob.contentType,
         grade,
-        model: process.env.OPENAI_GRADING_MODEL ?? "gpt-5.5",
+        model: process.env.OPENAI_GRADING_MODEL ?? "gpt-5.4-mini",
       });
     } catch (databaseError) {
       await del(blob.url).catch(() => undefined);
