@@ -3,10 +3,11 @@ import { neon } from "@neondatabase/serverless";
 import type { GradeResult } from "@/lib/grading";
 
 type SqlClient = ReturnType<typeof neon>;
-
 type SubmissionRow = Record<string, unknown>;
 
-export type SubmissionRecord = {
+export type SubmissionStatus = "pending" | "grading" | "graded" | "failed";
+
+export type PendingSubmissionRecord = {
   id: string;
   studentName: string;
   assignmentTitle: string;
@@ -15,26 +16,46 @@ export type SubmissionRecord = {
   blobUrl: string;
   blobPathname: string;
   blobContentType: string;
-  grade: GradeResult;
   model: string;
 };
 
 export type SubmissionListItem = {
   id: string;
+  status: SubmissionStatus;
   studentName: string;
   assignmentTitle: string;
   originalFilename: string;
   fileSize: number;
-  score: number;
-  maxScore: number;
-  letterGrade: string;
-  passed: boolean;
-  summary: string;
+  score: number | null;
+  maxScore: number | null;
+  letterGrade: string | null;
+  passed: boolean | null;
+  gradingModel: string | null;
+  gradingError: string | null;
+  createdAt: string;
+  gradedAt: string | null;
+};
+
+export type SubmissionDetail = SubmissionListItem & {
+  summary: string | null;
   strengths: string[];
   improvements: string[];
   missingRequirements: string[];
-  gradingModel: string;
-  createdAt: string;
+  criteria: GradeResult["criteria"];
+};
+
+export type SubmissionListPage = {
+  submissions: SubmissionListItem[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  gradedCount: number;
+  pendingCount: number;
+  failedCount: number;
+  averageScore: number | null;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
 };
 
 let sqlClient: SqlClient | null = null;
@@ -58,6 +79,95 @@ function getSql() {
   return sqlClient;
 }
 
+function toOptionalString(value: unknown) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return String(value);
+}
+
+function toOptionalNumber(value: unknown) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return Number(value);
+}
+
+function toOptionalBoolean(value: unknown) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return Boolean(value);
+}
+
+function toIsoString(value: unknown) {
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  return String(value);
+}
+
+function toOptionalIsoString(value: unknown) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  return toIsoString(value);
+}
+
+function toStringArray(value: unknown) {
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+function toSubmissionStatus(value: unknown): SubmissionStatus {
+  if (
+    value === "pending" ||
+    value === "grading" ||
+    value === "graded" ||
+    value === "failed"
+  ) {
+    return value;
+  }
+
+  return "graded";
+}
+
+function mapSubmissionListItem(row: SubmissionRow): SubmissionListItem {
+  return {
+    id: String(row.id),
+    status: toSubmissionStatus(row.status),
+    studentName: String(row.student_name),
+    assignmentTitle: String(row.assignment_title),
+    originalFilename: String(row.original_filename),
+    fileSize: Number(row.file_size),
+    score: toOptionalNumber(row.score),
+    maxScore: toOptionalNumber(row.max_score),
+    letterGrade: toOptionalString(row.letter_grade),
+    passed: toOptionalBoolean(row.passed),
+    gradingModel: toOptionalString(row.grading_model),
+    gradingError: toOptionalString(row.grading_error),
+    createdAt: toIsoString(row.created_at),
+    gradedAt: toOptionalIsoString(row.graded_at),
+  };
+}
+
+function mapSubmissionDetail(row: SubmissionRow): SubmissionDetail {
+  return {
+    ...mapSubmissionListItem(row),
+    summary: toOptionalString(row.summary),
+    strengths: toStringArray(row.strengths),
+    improvements: toStringArray(row.improvements),
+    missingRequirements: toStringArray(row.missing_requirements),
+    criteria: Array.isArray(row.criteria)
+      ? (row.criteria as GradeResult["criteria"])
+      : [],
+  };
+}
+
 export async function ensureSubmissionsTable() {
   if (tableReady) {
     return;
@@ -75,25 +185,55 @@ export async function ensureSubmissionsTable() {
       blob_url TEXT NOT NULL,
       blob_pathname TEXT NOT NULL,
       blob_content_type TEXT NOT NULL,
-      score INTEGER NOT NULL,
-      max_score INTEGER NOT NULL,
-      letter_grade TEXT NOT NULL,
-      passed BOOLEAN NOT NULL,
-      summary TEXT NOT NULL,
-      strengths JSONB NOT NULL,
-      improvements JSONB NOT NULL,
-      missing_requirements JSONB NOT NULL,
-      criteria JSONB NOT NULL,
-      grade_json JSONB NOT NULL,
-      grading_model TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'graded',
+      score INTEGER,
+      max_score INTEGER,
+      letter_grade TEXT,
+      passed BOOLEAN,
+      summary TEXT,
+      strengths JSONB NOT NULL DEFAULT '[]'::jsonb,
+      improvements JSONB NOT NULL DEFAULT '[]'::jsonb,
+      missing_requirements JSONB NOT NULL DEFAULT '[]'::jsonb,
+      criteria JSONB NOT NULL DEFAULT '[]'::jsonb,
+      grade_json JSONB,
+      grading_model TEXT,
+      grading_error TEXT,
+      grading_started_at TIMESTAMPTZ,
+      graded_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+
+  await sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'graded'`;
+  await sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS grading_error TEXT`;
+  await sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS grading_started_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS graded_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE submissions ALTER COLUMN score DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN max_score DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN letter_grade DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN passed DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN summary DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN grade_json DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN grading_model DROP NOT NULL`;
+  await sql`ALTER TABLE submissions ALTER COLUMN strengths SET DEFAULT '[]'::jsonb`;
+  await sql`ALTER TABLE submissions ALTER COLUMN improvements SET DEFAULT '[]'::jsonb`;
+  await sql`ALTER TABLE submissions ALTER COLUMN missing_requirements SET DEFAULT '[]'::jsonb`;
+  await sql`ALTER TABLE submissions ALTER COLUMN criteria SET DEFAULT '[]'::jsonb`;
+  await sql`
+    UPDATE submissions
+    SET graded_at = created_at
+    WHERE status = 'graded' AND graded_at IS NULL
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS submissions_created_at_idx
+    ON submissions (created_at DESC)
   `;
 
   tableReady = true;
 }
 
-export async function insertSubmission(record: SubmissionRecord) {
+export async function insertPendingSubmission(record: PendingSubmissionRecord) {
+  await ensureSubmissionsTable();
   const sql = getSql();
 
   await sql`
@@ -106,16 +246,7 @@ export async function insertSubmission(record: SubmissionRecord) {
       blob_url,
       blob_pathname,
       blob_content_type,
-      score,
-      max_score,
-      letter_grade,
-      passed,
-      summary,
-      strengths,
-      improvements,
-      missing_requirements,
-      criteria,
-      grade_json,
+      status,
       grading_model
     )
     VALUES (
@@ -127,94 +258,169 @@ export async function insertSubmission(record: SubmissionRecord) {
       ${record.blobUrl},
       ${record.blobPathname},
       ${record.blobContentType},
-      ${record.grade.score},
-      ${record.grade.maxScore},
-      ${record.grade.letterGrade},
-      ${record.grade.passed},
-      ${record.grade.summary},
-      ${JSON.stringify(record.grade.strengths)}::jsonb,
-      ${JSON.stringify(record.grade.improvements)}::jsonb,
-      ${JSON.stringify(record.grade.missingRequirements)}::jsonb,
-      ${JSON.stringify(record.grade.criteria)}::jsonb,
-      ${JSON.stringify(record.grade)}::jsonb,
+      'pending',
       ${record.model}
     )
   `;
 }
 
-export async function listSubmissions(
-  limit?: number,
-): Promise<SubmissionListItem[]> {
+export async function markSubmissionGrading(id: string) {
+  await ensureSubmissionsTable();
   const sql = getSql();
-  let rows: SubmissionRow[];
 
-  if (typeof limit === "number") {
-    rows = (await sql`
-      SELECT
-        id,
-        student_name,
-        assignment_title,
-        original_filename,
-        file_size,
-        score,
-        max_score,
-        letter_grade,
-        passed,
-        summary,
-        strengths,
-        improvements,
-        missing_requirements,
-        grading_model,
-        created_at
-      FROM submissions
-      ORDER BY created_at DESC
-      LIMIT ${limit}
-    `) as SubmissionRow[];
-  } else {
-    rows = (await sql`
-      SELECT
-        id,
-        student_name,
-        assignment_title,
-        original_filename,
-        file_size,
-        score,
-        max_score,
-        letter_grade,
-        passed,
-        summary,
-        strengths,
-        improvements,
-        missing_requirements,
-        grading_model,
-        created_at
-      FROM submissions
-      ORDER BY created_at DESC
-    `) as SubmissionRow[];
-  }
+  await sql`
+    UPDATE submissions
+    SET
+      status = 'grading',
+      grading_error = NULL,
+      grading_started_at = NOW()
+    WHERE id = ${id}
+  `;
+}
 
-  return rows.map((row) => ({
-    id: String(row.id),
-    studentName: String(row.student_name),
-    assignmentTitle: String(row.assignment_title),
-    originalFilename: String(row.original_filename),
-    fileSize: Number(row.file_size),
-    score: Number(row.score),
-    maxScore: Number(row.max_score),
-    letterGrade: String(row.letter_grade),
-    passed: Boolean(row.passed),
-    summary: String(row.summary),
-    strengths: Array.isArray(row.strengths) ? row.strengths.map(String) : [],
-    improvements: Array.isArray(row.improvements)
-      ? row.improvements.map(String)
-      : [],
-    missingRequirements: Array.isArray(row.missing_requirements)
-      ? row.missing_requirements.map(String)
-      : [],
-    gradingModel: String(row.grading_model),
-    createdAt:
-      row.created_at instanceof Date
-        ? row.created_at.toISOString()
-        : String(row.created_at),
-  }));
+export async function updateSubmissionGrade({
+  id,
+  grade,
+  model,
+}: {
+  id: string;
+  grade: GradeResult;
+  model: string;
+}) {
+  await ensureSubmissionsTable();
+  const sql = getSql();
+
+  await sql`
+    UPDATE submissions
+    SET
+      status = 'graded',
+      score = ${grade.score},
+      max_score = ${grade.maxScore},
+      letter_grade = ${grade.letterGrade},
+      passed = ${grade.passed},
+      summary = ${grade.summary},
+      strengths = ${JSON.stringify(grade.strengths)}::jsonb,
+      improvements = ${JSON.stringify(grade.improvements)}::jsonb,
+      missing_requirements = ${JSON.stringify(grade.missingRequirements)}::jsonb,
+      criteria = ${JSON.stringify(grade.criteria)}::jsonb,
+      grade_json = ${JSON.stringify(grade)}::jsonb,
+      grading_model = ${model},
+      grading_error = NULL,
+      graded_at = NOW()
+    WHERE id = ${id}
+  `;
+}
+
+export async function markSubmissionFailed({
+  id,
+  error,
+}: {
+  id: string;
+  error: string;
+}) {
+  await ensureSubmissionsTable();
+  const sql = getSql();
+
+  await sql`
+    UPDATE submissions
+    SET
+      status = 'failed',
+      grading_error = ${error.slice(0, 500)},
+      graded_at = NOW()
+    WHERE id = ${id}
+  `;
+}
+
+export async function listSubmissionsPage({
+  page,
+  pageSize,
+}: {
+  page: number;
+  pageSize: number;
+}): Promise<SubmissionListPage> {
+  await ensureSubmissionsTable();
+  const sql = getSql();
+  const safePage = Math.max(1, page);
+  const safePageSize = Math.min(50, Math.max(1, pageSize));
+  const offset = (safePage - 1) * safePageSize;
+  const rows = (await sql`
+    SELECT
+      id,
+      status,
+      student_name,
+      assignment_title,
+      original_filename,
+      file_size,
+      score,
+      max_score,
+      letter_grade,
+      passed,
+      grading_model,
+      grading_error,
+      created_at,
+      graded_at
+    FROM submissions
+    ORDER BY created_at DESC
+    LIMIT ${safePageSize}
+    OFFSET ${offset}
+  `) as SubmissionRow[];
+  const statsRows = (await sql`
+    SELECT
+      COUNT(*)::int AS total_count,
+      COUNT(*) FILTER (WHERE status = 'graded')::int AS graded_count,
+      COUNT(*) FILTER (WHERE status IN ('pending', 'grading'))::int AS pending_count,
+      COUNT(*) FILTER (WHERE status = 'failed')::int AS failed_count,
+      ROUND(AVG(score) FILTER (WHERE status = 'graded'))::int AS average_score
+    FROM submissions
+  `) as SubmissionRow[];
+  const stats = statsRows[0] ?? {};
+  const totalCount = Number(stats.total_count ?? 0);
+  const totalPages = Math.max(1, Math.ceil(totalCount / safePageSize));
+
+  return {
+    submissions: rows.map(mapSubmissionListItem),
+    page: safePage,
+    pageSize: safePageSize,
+    totalCount,
+    gradedCount: Number(stats.graded_count ?? 0),
+    pendingCount: Number(stats.pending_count ?? 0),
+    failedCount: Number(stats.failed_count ?? 0),
+    averageScore: toOptionalNumber(stats.average_score),
+    totalPages,
+    hasPreviousPage: safePage > 1,
+    hasNextPage: safePage < totalPages,
+  };
+}
+
+export async function getSubmission(id: string) {
+  await ensureSubmissionsTable();
+  const sql = getSql();
+  const rows = (await sql`
+    SELECT
+      id,
+      status,
+      student_name,
+      assignment_title,
+      original_filename,
+      file_size,
+      score,
+      max_score,
+      letter_grade,
+      passed,
+      summary,
+      strengths,
+      improvements,
+      missing_requirements,
+      criteria,
+      grading_model,
+      grading_error,
+      created_at,
+      graded_at
+    FROM submissions
+    WHERE id = ${id}
+    LIMIT 1
+  `) as SubmissionRow[];
+  const row = rows[0];
+
+  return row ? mapSubmissionDetail(row) : null;
 }

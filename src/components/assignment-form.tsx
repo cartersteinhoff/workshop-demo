@@ -3,14 +3,16 @@
 import {
   CheckCircle2,
   CircleAlert,
+  Clock3,
   FileText,
   LoaderCircle,
   Upload,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { type ChangeEvent, type FormEvent, useId, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -38,24 +40,11 @@ type FormErrors = {
 
 type SubmissionResult = {
   id: string;
+  status: "pending";
   studentName: string;
   assignmentTitle: string;
   fileName: string;
-  score: number;
-  maxScore: number;
-  letterGrade: string;
-  passed: boolean;
-  summary: string;
-  strengths: string[];
-  improvements: string[];
-  missingRequirements: string[];
-  criteria: Array<{
-    name: string;
-    score: number;
-    maxScore: number;
-    feedback: string;
-    evidence: string;
-  }>;
+  detailUrl: string;
 };
 
 function validateName(name: string) {
@@ -250,7 +239,7 @@ export function AssignmentForm() {
         setErrors(payload.fieldErrors ?? {});
         setFormError(
           payload.error ??
-            "The submission could not be graded right now. Try again.",
+            "The submission could not be saved right now. Try again.",
         );
         return;
       }
@@ -299,63 +288,37 @@ export function AssignmentForm() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 text-sm font-medium text-primary">
                     <CheckCircle2 className="size-4" aria-hidden="true" />
-                    Submission saved and graded
+                    Submission saved
                   </div>
                   <p className="text-sm text-muted-foreground">
                     {submission.fileName} for {submission.studentName}
                   </p>
                 </div>
-                <div className="rounded-lg bg-background/80 px-4 py-3 text-right ring-1 ring-primary/20">
-                  <p className="text-2xl font-semibold leading-none">
-                    {submission.score}/{submission.maxScore}
+                <div className="rounded-lg bg-background/80 px-4 py-3 ring-1 ring-primary/20">
+                  <p className="flex items-center gap-2 text-sm font-medium">
+                    <Clock3
+                      className="size-4 text-primary"
+                      aria-hidden="true"
+                    />
+                    Pending grade
                   </p>
-                  <p className="mt-1 text-xs font-medium text-muted-foreground">
-                    Grade {submission.letterGrade}
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Processing in the background
                   </p>
                 </div>
               </div>
 
               <p className="text-sm leading-6 text-muted-foreground">
-                {submission.summary}
+                The file is stored and the AI grader is running. Check the
+                submission record for the final score.
               </p>
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <p className="text-sm font-medium">Strengths</p>
-                  <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-muted-foreground">
-                    {submission.strengths.map((strength) => (
-                      <li key={strength}>{strength}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <p className="text-sm font-medium">Next steps</p>
-                  <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-muted-foreground">
-                    {submission.improvements.map((improvement) => (
-                      <li key={improvement}>{improvement}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-lg border bg-background/65">
-                {submission.criteria.map((criterion) => (
-                  <div
-                    key={criterion.name}
-                    className="grid gap-2 border-border/70 border-t p-3 text-sm first:border-t-0 sm:grid-cols-[1fr_auto]"
-                  >
-                    <div>
-                      <p className="font-medium">{criterion.name}</p>
-                      <p className="mt-1 text-muted-foreground">
-                        {criterion.feedback}
-                      </p>
-                    </div>
-                    <p className="font-mono text-muted-foreground">
-                      {criterion.score}/{criterion.maxScore}
-                    </p>
-                  </div>
-                ))}
-              </div>
+              <Link
+                href={submission.detailUrl}
+                className={buttonVariants({ variant: "outline", size: "lg" })}
+              >
+                View submission
+              </Link>
             </div>
           ) : null}
 
@@ -464,7 +427,7 @@ export function AssignmentForm() {
             ) : (
               <Upload data-icon="inline-start" aria-hidden="true" />
             )}
-            {isSubmitting ? "Grading..." : "Submit assignment"}
+            {isSubmitting ? "Saving..." : "Submit assignment"}
           </Button>
         </CardFooter>
       </form>

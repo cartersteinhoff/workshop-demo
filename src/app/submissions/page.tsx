@@ -1,28 +1,36 @@
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
+  CircleAlert,
   Clock3,
   Database,
   FileCode2,
+  Hourglass,
   TriangleAlert,
 } from "lucide-react";
+import { unstable_cache } from "next/cache";
 import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { assignmentTitle, formatFileSize } from "@/lib/assignment";
+import { submissionsCacheTag } from "@/lib/cache";
 import {
-  ensureSubmissionsTable,
-  listSubmissions,
+  listSubmissionsPage,
   type SubmissionListItem,
+  type SubmissionListPage,
+  type SubmissionStatus,
 } from "@/lib/db";
 import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+const pageSize = 10;
+
 type PageState =
   | {
       status: "ready";
-      submissions: SubmissionListItem[];
+      data: SubmissionListPage;
     }
   | {
       status: "error";
@@ -34,14 +42,26 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeStyle: "short",
 });
 
-async function getPageState(): Promise<PageState> {
+const getCachedSubmissionsPage = unstable_cache(
+  async (page: number) =>
+    listSubmissionsPage({
+      page,
+      pageSize,
+    }),
+  ["submissions-page"],
+  {
+    revalidate: 30,
+    tags: [submissionsCacheTag],
+  },
+);
+
+async function getPageState(page: number): Promise<PageState> {
   try {
-    await ensureSubmissionsTable();
-    const submissions = await listSubmissions();
+    const data = await getCachedSubmissionsPage(page);
 
     return {
       status: "ready",
-      submissions,
+      data,
     };
   } catch (error) {
     console.error(error);
@@ -54,6 +74,17 @@ async function getPageState(): Promise<PageState> {
   }
 }
 
+function parsePage(value: string | string[] | undefined) {
+  const rawValue = Array.isArray(value) ? value[0] : value;
+  const page = Number(rawValue);
+
+  if (!Number.isInteger(page) || page < 1) {
+    return 1;
+  }
+
+  return page;
+}
+
 function formatSubmittedAt(value: string) {
   const date = new Date(value);
 
@@ -64,14 +95,58 @@ function formatSubmittedAt(value: string) {
   return dateFormatter.format(date);
 }
 
-function getAverageScore(submissions: SubmissionListItem[]) {
-  if (submissions.length === 0) {
-    return 0;
+function getStatusMeta(status: SubmissionStatus) {
+  if (status === "graded") {
+    return {
+      label: "Graded",
+      icon: CheckCircle2,
+      className: "border-primary/25 bg-primary/10 text-primary",
+    };
   }
 
-  return Math.round(
-    submissions.reduce((total, submission) => total + submission.score, 0) /
-      submissions.length,
+  if (status === "failed") {
+    return {
+      label: "Failed",
+      icon: CircleAlert,
+      className: "border-destructive/25 bg-destructive/10 text-destructive",
+    };
+  }
+
+  return {
+    label: status === "grading" ? "Grading" : "Pending",
+    icon: Hourglass,
+    className: "border-amber-400/25 bg-amber-400/10 text-amber-200",
+  };
+}
+
+function ScorePanel({ submission }: { submission: SubmissionListItem }) {
+  if (submission.status === "graded" && submission.score !== null) {
+    return (
+      <div className="rounded-lg bg-background/80 px-4 py-3 text-left ring-1 ring-primary/20 md:text-right">
+        <p className="text-2xl font-semibold leading-none">
+          {submission.score}/{submission.maxScore}
+        </p>
+        <p className="mt-1 text-xs font-medium text-muted-foreground">
+          Grade {submission.letterGrade}
+        </p>
+      </div>
+    );
+  }
+
+  if (submission.status === "failed") {
+    return (
+      <div className="rounded-lg bg-destructive/10 px-4 py-3 text-left ring-1 ring-destructive/25 md:text-right">
+        <p className="text-sm font-medium text-destructive">Needs attention</p>
+        <p className="mt-1 text-xs text-muted-foreground">Grade unavailable</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg bg-background/80 px-4 py-3 text-left ring-1 ring-amber-400/20 md:text-right">
+      <p className="text-sm font-medium text-amber-200">In progress</p>
+      <p className="mt-1 text-xs text-muted-foreground">Grade pending</p>
+    </div>
   );
 }
 
@@ -81,8 +156,7 @@ function EmptyState() {
       <Database className="mx-auto size-8 text-primary" aria-hidden="true" />
       <h2 className="mt-4 text-lg font-medium">No submissions yet</h2>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-        Submitted assignments will appear here after the grader stores them in
-        Neon.
+        Submitted assignments will appear here after the app saves them in Neon.
       </p>
       <Link
         href="/"
@@ -118,9 +192,12 @@ function ErrorState({ message }: { message: string }) {
 }
 
 function SubmissionCard({ submission }: { submission: SubmissionListItem }) {
+  const statusMeta = getStatusMeta(submission.status);
+  const StatusIcon = statusMeta.icon;
+
   return (
     <article className="rounded-lg border bg-card/75 shadow-sm shadow-black/20">
-      <div className="grid gap-4 border-border/70 border-b p-4 md:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-base font-medium">
@@ -128,13 +205,12 @@ function SubmissionCard({ submission }: { submission: SubmissionListItem }) {
             </h2>
             <span
               className={cn(
-                "rounded-md border px-2 py-1 text-xs font-medium",
-                submission.passed
-                  ? "border-primary/25 bg-primary/10 text-primary"
-                  : "border-destructive/25 bg-destructive/10 text-destructive",
+                "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium",
+                statusMeta.className,
               )}
             >
-              {submission.passed ? "Passed" : "Needs review"}
+              <StatusIcon className="size-3" aria-hidden="true" />
+              {statusMeta.label}
             </span>
           </div>
           <p className="mt-2 flex items-center gap-2 truncate text-sm text-muted-foreground">
@@ -142,36 +218,11 @@ function SubmissionCard({ submission }: { submission: SubmissionListItem }) {
             {submission.originalFilename}
           </p>
         </div>
-        <div className="rounded-lg bg-background/80 px-4 py-3 text-left ring-1 ring-primary/20 md:text-right">
-          <p className="text-2xl font-semibold leading-none">
-            {submission.score}/{submission.maxScore}
-          </p>
-          <p className="mt-1 text-xs font-medium text-muted-foreground">
-            Grade {submission.letterGrade}
-          </p>
-        </div>
+        <ScorePanel submission={submission} />
       </div>
 
-      <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div>
-          <p className="text-sm leading-6 text-muted-foreground">
-            {submission.summary}
-          </p>
-          {submission.missingRequirements.length > 0 ? (
-            <div className="mt-4 rounded-lg border border-destructive/20 bg-destructive/10 p-3">
-              <p className="text-sm font-medium text-destructive">
-                Missing requirements
-              </p>
-              <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-muted-foreground">
-                {submission.missingRequirements.map((requirement) => (
-                  <li key={requirement}>{requirement}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-
-        <dl className="grid gap-3 text-sm">
+      <div className="grid gap-4 border-border/70 border-t p-4 lg:grid-cols-[1fr_auto] lg:items-center">
+        <dl className="grid gap-3 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-muted-foreground">Submitted</dt>
             <dd className="mt-1 flex items-center gap-2 font-medium">
@@ -188,25 +239,94 @@ function SubmissionCard({ submission }: { submission: SubmissionListItem }) {
           <div>
             <dt className="text-muted-foreground">Model</dt>
             <dd className="mt-1 font-mono text-xs text-foreground">
-              {submission.gradingModel}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Record ID</dt>
-            <dd className="mt-1 truncate font-mono text-xs text-foreground">
-              {submission.id}
+              {submission.gradingModel ?? "Queued"}
             </dd>
           </div>
         </dl>
+
+        <Link
+          href={`/submissions/${submission.id}`}
+          className={buttonVariants({ variant: "outline", size: "lg" })}
+        >
+          View details
+          <ArrowRight data-icon="inline-end" aria-hidden="true" />
+        </Link>
       </div>
     </article>
   );
 }
 
-export default async function SubmissionsPage() {
-  const pageState = await getPageState();
-  const submissions = pageState.status === "ready" ? pageState.submissions : [];
-  const averageScore = getAverageScore(submissions);
+function Pagination({ data }: { data: SubmissionListPage }) {
+  if (data.totalPages <= 1) {
+    return null;
+  }
+
+  const previousHref = `/submissions?page=${Math.max(1, data.page - 1)}`;
+  const nextHref = `/submissions?page=${Math.min(
+    data.totalPages,
+    data.page + 1,
+  )}`;
+
+  return (
+    <nav
+      className="flex flex-col gap-3 border-border/70 border-t pt-5 sm:flex-row sm:items-center sm:justify-between"
+      aria-label="Submission pages"
+    >
+      <p className="text-sm text-muted-foreground">
+        Page {data.page} of {data.totalPages}
+      </p>
+      <div className="flex gap-2">
+        <Link
+          href={previousHref}
+          className={cn(
+            buttonVariants({ variant: "outline", size: "lg" }),
+            !data.hasPreviousPage && "pointer-events-none opacity-50",
+          )}
+          aria-disabled={!data.hasPreviousPage}
+        >
+          <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+          Previous
+        </Link>
+        <Link
+          href={nextHref}
+          className={cn(
+            buttonVariants({ variant: "outline", size: "lg" }),
+            !data.hasNextPage && "pointer-events-none opacity-50",
+          )}
+          aria-disabled={!data.hasNextPage}
+        >
+          Next
+          <ArrowRight data-icon="inline-end" aria-hidden="true" />
+        </Link>
+      </div>
+    </nav>
+  );
+}
+
+export default async function SubmissionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
+  const resolvedSearchParams = await searchParams;
+  const requestedPage = parsePage(resolvedSearchParams.page);
+  const pageState = await getPageState(requestedPage);
+  const data =
+    pageState.status === "ready"
+      ? pageState.data
+      : {
+          submissions: [],
+          page: requestedPage,
+          pageSize,
+          totalCount: 0,
+          gradedCount: 0,
+          pendingCount: 0,
+          failedCount: 0,
+          averageScore: null,
+          totalPages: 1,
+          hasPreviousPage: false,
+          hasNextPage: false,
+        };
 
   return (
     <main className="min-h-full bg-background text-foreground">
@@ -235,7 +355,7 @@ export default async function SubmissionsPage() {
         </header>
 
         <section className="space-y-8">
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-end">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_28rem] lg:items-end">
             <div className="max-w-3xl space-y-4">
               <div className="inline-flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/10 px-3 py-2 text-sm font-medium text-primary">
                 <CheckCircle2 className="size-4" aria-hidden="true" />
@@ -246,25 +366,34 @@ export default async function SubmissionsPage() {
                   Submissions
                 </h1>
                 <p className="max-w-2xl text-base leading-7 text-muted-foreground">
-                  Review every saved submission for {assignmentTitle}, including
-                  rubric score, grading summary, source filename, and stored
-                  record metadata.
+                  Review saved records for {assignmentTitle}, with compact
+                  grading status and detail pages for full rubric feedback.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
               <div className="rounded-lg border bg-card/75 p-4 shadow-sm shadow-black/20">
                 <p className="text-sm text-muted-foreground">Total records</p>
-                <p className="mt-3 text-2xl font-semibold">
-                  {submissions.length}
-                </p>
+                <p className="mt-3 text-2xl font-semibold">{data.totalCount}</p>
               </div>
               <div className="rounded-lg border bg-card/75 p-4 shadow-sm shadow-black/20">
                 <p className="text-sm text-muted-foreground">Average score</p>
                 <p className="mt-3 text-2xl font-semibold">
-                  {averageScore}
+                  {data.averageScore ?? "-"}
                   <span className="text-sm text-muted-foreground">/100</span>
+                </p>
+              </div>
+              <div className="rounded-lg border bg-card/75 p-4 shadow-sm shadow-black/20">
+                <p className="text-sm text-muted-foreground">Pending</p>
+                <p className="mt-3 text-2xl font-semibold">
+                  {data.pendingCount}
+                </p>
+              </div>
+              <div className="rounded-lg border bg-card/75 p-4 shadow-sm shadow-black/20">
+                <p className="text-sm text-muted-foreground">Graded</p>
+                <p className="mt-3 text-2xl font-semibold">
+                  {data.gradedCount}
                 </p>
               </div>
             </div>
@@ -272,13 +401,14 @@ export default async function SubmissionsPage() {
 
           {pageState.status === "error" ? (
             <ErrorState message={pageState.message} />
-          ) : submissions.length === 0 ? (
+          ) : data.submissions.length === 0 ? (
             <EmptyState />
           ) : (
             <div className="space-y-4">
-              {submissions.map((submission) => (
+              {data.submissions.map((submission) => (
                 <SubmissionCard key={submission.id} submission={submission} />
               ))}
+              <Pagination data={data} />
             </div>
           )}
         </section>

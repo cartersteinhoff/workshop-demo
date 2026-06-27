@@ -1,5 +1,5 @@
 import { del, put } from "@vercel/blob";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import {
   acceptedAssignmentFileLabel,
@@ -7,8 +7,11 @@ import {
   isAcceptedAssignmentFile,
   maxAssignmentFileSizeBytes,
 } from "@/lib/assignment";
-import { ensureSubmissionsTable, insertSubmission } from "@/lib/db";
-import { gradeHtmlAssignment } from "@/lib/grading";
+import { insertPendingSubmission } from "@/lib/db";
+import {
+  gradeSavedSubmission,
+  revalidateSubmissionViews,
+} from "@/lib/submission-grading";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -131,10 +134,6 @@ export async function POST(request: Request) {
       });
     }
 
-    const grade = await gradeHtmlAssignment({
-      studentName,
-      htmlSource,
-    });
     const submissionId = crypto.randomUUID();
     const blob = await put(
       `assignments/${submissionId}/${sanitizeFileName(assignment.name)}`,
@@ -146,8 +145,7 @@ export async function POST(request: Request) {
     );
 
     try {
-      await ensureSubmissionsTable();
-      await insertSubmission({
+      await insertPendingSubmission({
         id: submissionId,
         studentName,
         assignmentTitle,
@@ -156,7 +154,6 @@ export async function POST(request: Request) {
         blobUrl: blob.url,
         blobPathname: blob.pathname,
         blobContentType: blob.contentType,
-        grade,
         model: process.env.OPENAI_GRADING_MODEL ?? "gpt-5.4-mini",
       });
     } catch (databaseError) {
@@ -164,21 +161,23 @@ export async function POST(request: Request) {
       throw databaseError;
     }
 
+    revalidateSubmissionViews();
+    after(async () => {
+      await gradeSavedSubmission({
+        submissionId,
+        studentName,
+        htmlSource,
+      });
+    });
+
     return NextResponse.json({
       submission: {
         id: submissionId,
+        status: "pending",
         studentName,
         assignmentTitle,
         fileName: assignment.name,
-        score: grade.score,
-        maxScore: grade.maxScore,
-        letterGrade: grade.letterGrade,
-        passed: grade.passed,
-        summary: grade.summary,
-        strengths: grade.strengths,
-        improvements: grade.improvements,
-        missingRequirements: grade.missingRequirements,
-        criteria: grade.criteria,
+        detailUrl: `/submissions/${submissionId}`,
       },
     });
   } catch (error) {
