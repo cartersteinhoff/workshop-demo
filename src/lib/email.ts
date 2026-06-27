@@ -15,9 +15,11 @@ function getResend() {
 }
 
 function getNotificationEmail() {
-  return (
-    process.env.SUBMISSION_NOTIFICATION_EMAIL ?? "cartersteinhoff@gmail.com"
-  );
+  if (!process.env.SUBMISSION_NOTIFICATION_EMAIL) {
+    throw new Error("SUBMISSION_NOTIFICATION_EMAIL is not configured.");
+  }
+
+  return process.env.SUBMISSION_NOTIFICATION_EMAIL;
 }
 
 function getFromEmail() {
