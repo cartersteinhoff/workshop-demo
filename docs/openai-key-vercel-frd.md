@@ -53,7 +53,7 @@ The application grades submitted HTML assignments through the OpenAI Responses A
 
 1. Inspect the local git remotes before creating a repository.
 2. If no suitable remote repository exists, create a new GitHub repository for the project.
-3. Connect the local checkout to the selected GitHub repository with a single canonical `origin` remote.
+3. If creating an additional repository, preserve any existing `origin` remote and add the new repository as a separate named remote unless the maintainer explicitly requests replacing `origin`.
 4. Do not push ignored env files or secret values to the repository.
 5. If a suitable repository already exists, document its owner, name, visibility, and remote URL instead of creating a duplicate.
 
