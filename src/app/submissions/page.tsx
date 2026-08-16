@@ -12,6 +12,7 @@ import {
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 
+import { SiteHeader } from "@/components/site-header";
 import { buttonVariants } from "@/components/ui/button";
 import { assignmentTitle, formatFileSize } from "@/lib/assignment";
 import { submissionsCacheTag } from "@/lib/cache";
@@ -330,30 +331,8 @@ export default async function SubmissionsPage({
 
   return (
     <main className="min-h-full bg-background text-foreground">
-      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        <header className="mb-8 flex flex-col gap-5 border-border/70 border-b pb-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Database className="size-5" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                Workshop Demo
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Submission database
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/"
-            className={buttonVariants({ variant: "outline", size: "lg" })}
-          >
-            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
-            Assignment
-          </Link>
-        </header>
-
+      <SiteHeader />
+      <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <section className="space-y-8">
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_28rem] lg:items-end">
             <div className="max-w-3xl space-y-4">

@@ -1,14 +1,11 @@
 import {
   BookOpenCheck,
-  Braces,
-  Database,
   FileCode2,
   ListChecks,
   Sparkles,
 } from "lucide-react";
-import Link from "next/link";
 import { AssignmentForm } from "@/components/assignment-form";
-import { buttonVariants } from "@/components/ui/button";
+import { SiteHeader } from "@/components/site-header";
 import {
   assignmentInstructions,
   assignmentRequirements,
@@ -37,32 +34,9 @@ const assignmentFacts = [
 
 export default function Home() {
   return (
-    <main className="flex min-h-full flex-1 bg-background text-foreground">
-      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        <header className="mb-8 flex items-center justify-between border-border/70 border-b pb-5">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <Braces className="size-5" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                Workshop Demo
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Elementary HTML grading workspace
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/submissions"
-            className={buttonVariants({ variant: "outline", size: "lg" })}
-          >
-            <Database className="size-4 text-primary" aria-hidden="true" />
-            <span className="hidden sm:inline">View submissions</span>
-            <span className="sm:hidden">Submissions</span>
-          </Link>
-        </header>
-
+    <main className="flex min-h-full flex-1 flex-col bg-background text-foreground">
+      <SiteHeader />
+      <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <section className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_28rem] lg:items-start">
           <div className="space-y-8">
             <div className="max-w-3xl space-y-5">
